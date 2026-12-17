@@ -4,6 +4,7 @@ import {
   fetchDirections,
   fetchFilterPanel,
   fetchTeamActivity,
+  fetchTeamAchievements,
   fetchTeamEvents,
   parseSubject,
   type ActivityKind,
@@ -180,6 +181,105 @@ function Count({ value, open, onClick }: { value: number; open: boolean; onClick
   );
 }
 
+function AchievementTable({
+  slug,
+  period,
+  role,
+  person,
+  selection,
+  itemType,
+}: {
+  slug: string;
+  period: Period;
+  role: number | null;
+  person: number | null;
+  selection: FilterSelection;
+  itemType: ItemType;
+}) {
+  const [data, error] = useLoaded(
+    () => fetchTeamAchievements(slug, period, role, person, selection, itemType),
+    [slug, period.from, period.to, role, person, selection, itemType],
+  );
+  const [sort, onSort] = useSort();
+  const metrics =
+    data?.metrics.filter(
+      (metric) => metric.module === null || data.modules.includes(metric.module),
+    ) ?? [];
+  const rows = Object.entries(data?.people ?? {})
+    .map(([id, name]) => ({
+      id: Number(id),
+      name,
+      total: metrics.reduce(
+        (sum, metric) => sum + (data?.values[metric.key]?.[id] ?? 0) * metric.weight,
+        0,
+      ),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <MetricCard
+      title="Achievements"
+      subtitle="NOTE: All achievements include User stories, Tasks, Issues and Epics regardless of the selected type. The period and card filters still apply; select a day above to narrow the period."
+    >
+      {error ? (
+        <div className="banner banner-fail">{error}</div>
+      ) : !data ? (
+        <p className="muted metric-empty">Loading...</p>
+      ) : rows.length === 0 ? (
+        <Empty>No people.</Empty>
+      ) : (
+        <div className="wide-table-scroll">
+          <table className="table breakdown-table">
+            <thead>
+              <tr>
+                <th>
+                  <SortTitle label="Person" sortKey="name" sort={sort} onSort={onSort} />
+                </th>
+                {metrics.map((metric) => (
+                  <th key={metric.key} className="num" title={metric.explanation}>
+                    <SortTitle
+                      label={metric.title}
+                      sortKey={metric.key}
+                      sort={sort}
+                      onSort={onSort}
+                    />
+                  </th>
+                ))}
+                <th className="num">
+                  <SortTitle label="Total Power" sortKey="total" sort={sort} onSort={onSort} />
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortRows(rows, sort, (row, key) =>
+                key === "name"
+                  ? row.name
+                  : key === "total"
+                    ? row.total
+                    : data.values[key]?.[row.id] ?? 0,
+              ).map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <PersonLink id={row.id} name={row.name} />
+                  </td>
+                  {metrics.map((metric) => {
+                    const count = data.values[metric.key]?.[row.id] ?? 0;
+                    return (
+                      <td key={metric.key} className="num" title={metric.explanation}>
+                        {formatNumber(count === 0 ? 0 : count * metric.weight)}
+                      </td>
+                    );
+                  })}
+                  <td className="num">{formatNumber(row.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </MetricCard>
+  );
+}
+
 export function ActivityPage({
   slug,
   projects,
@@ -296,7 +396,7 @@ export function ActivityPage({
     ) : null;
   const whoOptions = teamWide
     ? [
-        { value: EVERYONE, label: "Everyone" },
+        { value: EVERYONE, label: "All people" },
         ...directions.map((direction) => ({
           value: `role:${direction.role_id}`,
           label: `Role: ${direction.name}`,
@@ -348,6 +448,14 @@ export function ActivityPage({
                   />
                 </div>
               </MetricCard>
+              <AchievementTable
+                slug={slug}
+                period={shownPeriod}
+                role={role}
+                person={person}
+                selection={selection}
+                itemType={itemType}
+              />
               <MetricCard
                 title="What was done"
                 subtitle={`${formatNumber(

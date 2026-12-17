@@ -962,6 +962,7 @@ class FakeTeam:
             metrics=[*TAIGA_METRICS, *EXTENSION_METRICS],
             values={"closed_bugs": {5: 2, 6: 1}, "closed_tasks": {6: 4}, "moves": {6: 9}},
             modules=["issues", "tasks"],
+            people={5: "Alpha", 6: "Beta"},
         )
 
 

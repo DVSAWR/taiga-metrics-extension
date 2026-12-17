@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 from taiga_metrics.auth.access import superuser_names
 from taiga_metrics.people import kind_of, parse_key
@@ -10,6 +11,7 @@ from tests.conftest import HEADERS
 from tests.fakes import FakePeople, FakeProjects
 
 if TYPE_CHECKING:
+    import pytest
     from fastapi.testclient import TestClient
 
     from taiga_metrics.api.app import Services
@@ -144,3 +146,52 @@ def test_owners_set_responsible_roles(client: TestClient, member: TestClient) ->
         == 403
     )
     assert client.get("/api/projects/alpha/roles").json()[0]["name"] == "Back"
+
+
+def test_all_people_achievements_include_members_without_actions(client: TestClient) -> None:
+    """The table includes every member, with native and extension counts."""
+    response = client.get("/api/projects/alpha/activity/achievements?item_type=userstory")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["people"] == {"5": "Alpha", "6": "Beta"}
+    assert data["values"]["closed_tasks"] == {"6": 4}
+    assert data["values"]["moves"] == {"6": 9}
+
+
+def test_achievements_limit_actors_and_require_access(
+    client: TestClient,
+    member: TestClient,
+) -> None:
+    """Activity permissions and role/person intersections also apply to achievements."""
+    path = "/api/projects/alpha/activity/achievements"
+    assert member.get(path).status_code == 403
+    assert member.get(path, params={"person": 5}).status_code == 404
+    data = client.get(path, params={"person": 5}).json()
+    assert data["people"] == {"5": "Alpha"}
+    assert data["values"]["closed_tasks"] == {}
+    data = client.get(path, params={"role": 40, "person": 5}).json()
+    assert data["people"] == {}
+
+
+def test_all_achievements_ignore_the_selected_card_type(
+    client: TestClient,
+    services: Services,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every type selection uses the same complete achievement data."""
+    recorded = AsyncMock(wraps=services.team.stats)
+    matching = AsyncMock(return_value=[])
+    monkeypatch.setattr(services.team, "stats", recorded)
+    monkeypatch.setattr(services.project_data, "matching_keys", matching)
+    for path in ("activity/achievements", "people/6"):
+        results = []
+        for item_type in ("userstory", "task", "issue", "epic"):
+            response = client.get(f"/api/projects/alpha/{path}?item_type={item_type}")
+            assert response.status_code == 200
+            assert recorded.call_args.kwargs == {"cards": None}
+            matching.assert_not_called()
+            results.append(response.json())
+        assert all(result == results[0] for result in results)
+    client.get("/api/projects/alpha/activity/achievements?item_type=userstory&include=tag:ux")
+    assert matching.call_args.args[1] is None
+    assert recorded.call_args.kwargs["cards"] == []

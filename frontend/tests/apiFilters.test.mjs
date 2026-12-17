@@ -34,6 +34,10 @@ const requests = [
     () => api.fetchTeamActivity("alpha", period, 40, 6, selection, "userstory"),
   ],
   [
+    "activity achievements",
+    () => api.fetchTeamAchievements("alpha", period, 40, 6, selection, "userstory"),
+  ],
+  [
     "activity events",
     () => api.fetchTeamEvents("alpha", period, 40, 6, "move", selection, "userstory"),
   ],

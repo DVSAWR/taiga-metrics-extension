@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from taiga_metrics.comments import history_key
@@ -51,6 +51,7 @@ class TeamStats(BaseModel):
     metrics: list[PowerMetric]
     values: dict[str, dict[int, int]]
     modules: list[Module]
+    people: dict[int, str] = Field(default_factory=dict)
 
 
 TAIGA_METRICS: list[PowerMetric] = [
@@ -282,15 +283,15 @@ async def credited_returns(
     data = StoredFlowData
     counts: Counter[int] = Counter()
     now = datetime.now(UTC)
-    for item_type in ITEM_TYPES.values():
-        params = {"project_id": project_id, "item_type": item_type}
+    for kind in ITEM_TYPES.values():
+        params = {"project_id": project_id, "item_type": kind}
         item_ids = (
-            None if keys is None else [item_id for kind, item_id in keys if kind == item_type]
+            None if keys is None else [item_id for key_type, item_id in keys if key_type == kind]
         )
         if item_ids is not None and not item_ids:
             continue
         columns, cards = await data.cards(connection, params, item_ids)
-        rules, misclick = await data.return_options(connection, project_id, item_type)
+        rules, misclick = await data.return_options(connection, project_id, kind)
         by_id = {column.status_id: column for column in columns}
         options = FlowOptions(
             now=now,
@@ -338,7 +339,11 @@ class DatabaseTeamStats:
         *,
         cards: Collection[CardKey] | None = None,
     ) -> TeamStats:
-        """Every count for everyone who has any, of events between ``since`` and ``until``."""
+        """Count events between ``since`` and ``until``.
+
+        All achievements cover every card type. ``cards`` limits them only by
+        common card filters and access.
+        """
         params = {
             "project_id": project_id,
             "since": since,
@@ -369,6 +374,34 @@ class DatabaseTeamStats:
         modules: list[Module] = []
         if row is not None:
             modules = [module for module in ("issues", "tasks", "wiki") if row._mapping[module]]
+        async with self.taiga_engine.connect() as connection:
+            people = {
+                person.id: person.name
+                for person in await connection.execute(
+                    text("""
+                        select u.id, coalesce(nullif(u.full_name, ''), u.username) as name
+                          from users_user u
+                         where not u.is_system and (
+                             u.id = any(cast(:users as integer[]))
+                             or u.id in (select user_id from projects_membership
+                                         where project_id = :project_id)
+                             or u.id = (select owner_id from projects_project
+                                        where id = :project_id)
+                         )
+                    """),
+                    {
+                        "project_id": project_id,
+                        "users": list({user for counts in values.values() for user in counts}),
+                    },
+                )
+            }
+        values = {
+            key: {user: count for user, count in counts.items() if user in people}
+            for key, counts in values.items()
+        }
         return TeamStats(
-            metrics=[*TAIGA_METRICS, *EXTENSION_METRICS], values=values, modules=modules
+            metrics=[*TAIGA_METRICS, *EXTENSION_METRICS],
+            values=values,
+            modules=modules,
+            people=people,
         )

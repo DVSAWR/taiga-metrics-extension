@@ -1127,6 +1127,30 @@ export interface PowerMetric {
   weight: number;
 }
 
+export interface TeamAchievements {
+  metrics: PowerMetric[];
+  values: Record<string, Record<string, number>>;
+  modules: string[];
+  people: Record<string, string>;
+}
+
+export function fetchTeamAchievements(
+  slug: string,
+  period: Period,
+  role: number | null,
+  person: number | null,
+  selection: FilterSelection,
+  itemType: ItemType,
+): Promise<TeamAchievements> {
+  const params = new URLSearchParams();
+  addPeriod(params, period);
+  addSelection(params, selection);
+  params.set("item_type", itemType);
+  if (role !== null) params.set("role", String(role));
+  if (person !== null) params.set("person", String(person));
+  return getJson<TeamAchievements>(`${projectApi(slug)}/activity/achievements?${params}`);
+}
+
 export interface PersonProfile {
   id: number;
   name: string;

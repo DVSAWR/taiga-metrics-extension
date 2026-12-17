@@ -88,7 +88,7 @@ from taiga_metrics.project_settings import (
 from taiga_metrics.projects import ProjectSummary
 from taiga_metrics.reporting import Cadence, cadence_sprints
 from taiga_metrics.sync.queries import SyncRun, SyncSummary
-from taiga_metrics.team import PowerMetric
+from taiga_metrics.team import PowerMetric, TeamStats
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -1055,6 +1055,7 @@ def add_direction_summary_route(router: APIRouter) -> None:
 def add_direction_routes(router: APIRouter) -> None:
     """Roles and the columns they answer for, and the team's activity per day."""
     add_direction_summary_route(router)
+    add_activity_routes(router)
 
     @router.get("/projects/{slug}/directions", response_model=list[DirectionRef])
     async def get_directions(request: Request, context: Context) -> list[DirectionRef]:
@@ -1100,6 +1101,10 @@ def add_direction_routes(router: APIRouter) -> None:
             ),
             item_ids=item_ids,
         )
+
+
+def add_activity_routes(router: APIRouter) -> None:
+    """Activity and achievements with shared card and actor access checks."""
 
     async def activity_scope(
         services: Services,
@@ -1173,6 +1178,48 @@ def add_direction_routes(router: APIRouter) -> None:
             users=users,
         )
 
+    @router.get("/projects/{slug}/activity/achievements", response_model=TeamStats)
+    async def get_team_achievements(
+        request: Request,
+        *,
+        slug: str,
+        context: Context,
+        date_from: Annotated[date | None, Query(alias="from")] = None,
+        date_to: Annotated[date | None, Query(alias="to")] = None,
+        item_type: ItemType | None = None,
+        include: Annotated[list[str] | None, Query()] = None,
+        exclude: Annotated[list[str] | None, Query()] = None,
+        role: int | None = None,
+        person: int | None = None,
+    ) -> TeamStats:
+        """Everyone's achievements, including members without actions in the period.
+
+        All achievements cover every card type regardless of the selected type.
+        Card filters, dates and access restrictions still apply.
+        """
+        services = services_of(request)
+        cards, users = await activity_scope(
+            services,
+            context,
+            slug,
+            role,
+            person,
+            item_type=None,
+            selection=selection_of(include or [], exclude or []),
+        )
+        period = await services.flow_data.period(context.project_id, date_from, date_to)
+        stats = await services.team.stats(
+            context.project_id, period.since, period.until, cards=cards
+        )
+        if users is not None:
+            allowed = set(users)
+            stats.people = {user: name for user, name in stats.people.items() if user in allowed}
+            stats.values = {
+                key: {user: count for user, count in counts.items() if user in allowed}
+                for key, counts in stats.values.items()
+            }
+        return stats
+
     @router.get("/projects/{slug}/activity/events", response_model=TeamEvents)
     async def get_team_events(
         request: Request,
@@ -1244,10 +1291,10 @@ def add_people_routes(router: APIRouter) -> None:
         period = await services.flow_data.period(context.project_id, date_from, date_to)
         selection = selection_of(include or [], exclude or [])
         cards = None
-        if not selection.is_empty or item_type is not None or context.assignee is not None:
+        if not selection.is_empty or context.assignee is not None:
             cards = (
                 await services.project_data.matching_keys(
-                    slug, item_type, selection, assignee=context.assignee
+                    slug, None, selection, assignee=context.assignee
                 )
                 or []
             )

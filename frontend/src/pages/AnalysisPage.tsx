@@ -178,7 +178,7 @@ function PersonBottom({
   return person ? (
     <MetricCard
       title="Achievements"
-      subtitle="Taiga's Team counts and the extension's, for the selected cards and period"
+      subtitle="NOTE: All achievements include User stories, Tasks, Issues and Epics regardless of the selected type. The period and card filters still apply."
     >
       <div className="metric-chart">
         <Achievements person={person} />
